@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#153a74">
+    <title>Connect Four</title>
+    <link rel="stylesheet" href="css/game.css">
+</head>
+<body>
+    <nav class="site-navigation" aria-label="Main navigation">
+        <a href="index.html">Home</a>
+        <a href="index.html#resume">Resume</a>
+        <a href="fromscratch.html">Scratch Project</a>
+        <a href="about.html">About</a>
+        <a href="post.html">Sample Post</a>
+        <a href="contact.html">Contact</a>
+    </nav>
+    <main class="game">
+        <header class="game-header">
+            <p class="eyebrow">Human vs. computer</p>
+            <h1>Connect Four</h1>
+            <p class="instructions">Connect four of your red discs in a row before the computer connects four yellow ones.</p>
+        </header>
+
+        <section class="game-area" aria-label="Connect Four game">
+            <p id="game-status" class="game-status" aria-live="polite">Your turn — choose a column.</p>
+            <div id="game-board" class="game-board" aria-label="Game board"></div>
+            <div class="legend" aria-hidden="true">
+                <span><i class="legend-disc human-disc"></i>You</span>
+                <span><i class="legend-disc computer-disc"></i>Computer</span>
+            </div>
+        </section>
+    </main>
+
+    <div id="result-dialog" class="result-dialog" role="dialog" aria-modal="true" aria-labelledby="result-title" hidden>
+        <div class="result-card">
+            <p class="eyebrow">Game over</p>
+            <h2 id="result-title"></h2>
+            <p id="result-message"></p>
+            <button id="play-again" class="play-again" type="button">Play again</button>
+        </div>
+    </div>
+
+    <script>
+        const ROWS = 6;
+        const COLUMNS = 7;
+        const HUMAN = 1;
+        const COMPUTER = 2;
+        const SEARCH_DEPTH = 4;
+        const VICTORY_MESSAGE_DELAY = 3000;
+        const columnOrder = [3, 2, 4, 1, 5, 0, 6];
+        const boardElement = document.querySelector("#game-board");
+        const statusElement = document.querySelector("#game-status");
+        const resultDialog = document.querySelector("#result-dialog");
+        const resultTitle = document.querySelector("#result-title");
+        const resultMessage = document.querySelector("#result-message");
+        const playAgainButton = document.querySelector("#play-again");
+
+        let board;
+        let currentPlayer;
+        let gameOver;
+        let turnTimer;
+        let resultTimer;
+
+        function createBoard() {
+            return Array.from({ length: ROWS }, () => Array(COLUMNS).fill(0));
+        }
+
+        function dropDisc(state, column, player) {
+            for (let row = ROWS - 1; row >= 0; row -= 1) {
+                if (state[row][column] === 0) {
+                    state[row][column] = player;
+                    return { row, column };
+                }
+            }
+            return null;
+        }
+
+        function findWinningCells(state, player) {
+            const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+
+            for (let row = 0; row < ROWS; row += 1) {
+                for (let column = 0; column < COLUMNS; column += 1) {
+                    for (const [rowStep, columnStep] of directions) {
+                        const cells = [];
+
+                        for (let step = 0; step < 4; step += 1) {
+                            const nextRow = row + rowStep * step;
+                            const nextColumn = column + columnStep * step;
+
+                            if (
+                                nextRow < 0 || nextRow >= ROWS ||
+                                nextColumn < 0 || nextColumn >= COLUMNS ||
+                                state[nextRow][nextColumn] !== player
+                            ) {
+                                break;
+                            }
+                            cells.push([nextRow, nextColumn]);
+                        }
+
+                        if (cells.length === 4) {
+                            return cells;
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        function evaluateBoard(state) {
+            let score = 0;
+
+            for (let row = 0; row < ROWS; row += 1) {
+                if (state[row][3] === COMPUTER) score += 4;
+                if (state[row][3] === HUMAN) score -= 4;
+            }
+
+            const directions = [[0, 1], [1, 0], [1, 1], [1, -1]];
+            for (let row = 0; row < ROWS; row += 1) {
+                for (let column = 0; column < COLUMNS; column += 1) {
+                    for (const [rowStep, columnStep] of directions) {
+                        const cells = [];
+                        for (let step = 0; step < 4; step += 1) {
+                            const nextRow = row + rowStep * step;
+                            const nextColumn = column + columnStep * step;
+                            if (
+                                nextRow < 0 || nextRow >= ROWS ||
+                                nextColumn < 0 || nextColumn >= COLUMNS
+                            ) {
+                                break;
+                            }
+                            cells.push(state[nextRow][nextColumn]);
+                        }
+
+                        if (cells.length !== 4) continue;
+                        const computerCount = cells.filter(cell => cell === COMPUTER).length;
+                        const humanCount = cells.filter(cell => cell === HUMAN).length;
+                        const emptyCount = cells.filter(cell => cell === 0).length;
+
+                        if (humanCount === 0) {
+                            if (computerCount === 3 && emptyCount === 1) score += 40;
+                            else if (computerCount === 2 && emptyCount === 2) score += 8;
+                            else if (computerCount === 1 && emptyCount === 3) score += 1;
+                        }
+                        if (computerCount === 0) {
+                            if (humanCount === 3 && emptyCount === 1) score -= 50;
+                            else if (humanCount === 2 && emptyCount === 2) score -= 8;
+                            else if (humanCount === 1 && emptyCount === 3) score -= 1;
+                        }
+                    }
+                }
+            }
+
+            return score;
+        }
+
+        function minimax(state, depth, maximizing, alpha, beta) {
+            if (findWinningCells(state, COMPUTER)) return 100000 + depth;
+            if (findWinningCells(state, HUMAN)) return -100000 - depth;
+
+            const validColumns = columnOrder.filter(column => state[0][column] === 0);
+            if (depth === 0 || validColumns.length === 0) {
+                return evaluateBoard(state);
+            }
+
+            if (maximizing) {
+                let bestScore = -Infinity;
+                for (const column of validColumns) {
+                    const nextState = state.map(row => row.slice());
+                    dropDisc(nextState, column, COMPUTER);
+                    bestScore = Math.max(bestScore, minimax(nextState, depth - 1, false, alpha, beta));
+                    alpha = Math.max(alpha, bestScore);
+                    if (alpha >= beta) break;
+                }
+                return bestScore;
+            }
+
+            let bestScore = Infinity;
+            for (const column of validColumns) {
+                const nextState = state.map(row => row.slice());
+                dropDisc(nextState, column, HUMAN);
+                bestScore = Math.min(bestScore, minimax(nextState, depth - 1, true, alpha, beta));
+                beta = Math.min(beta, bestScore);
+                if (alpha >= beta) break;
+            }
+            return bestScore;
+        }
+
+        function chooseComputerMove() {
+            let bestColumn = columnOrder[0];
+            let bestScore = -Infinity;
+
+            for (const column of columnOrder) {
+                if (board[0][column] !== 0) continue;
+
+                const nextState = board.map(row => row.slice());
+                dropDisc(nextState, column, COMPUTER);
+                const score = minimax(nextState, SEARCH_DEPTH - 1, false, -Infinity, Infinity);
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestColumn = column;
+                }
+            }
+
+            return bestColumn;
+        }
+
+        function renderBoard(winningCells = [], lastMove = null) {
+            const winningPositions = new Set(winningCells.map(([row, column]) => `${row}-${column}`));
+            boardElement.replaceChildren();
+
+            for (let column = 0; column < COLUMNS; column += 1) {
+                const columnButton = document.createElement("button");
+                columnButton.type = "button";
+                columnButton.className = "board-column";
+                columnButton.dataset.column = column;
+                columnButton.disabled = gameOver || currentPlayer !== HUMAN || board[0][column] !== 0;
+                columnButton.setAttribute(
+                    "aria-label",
+                    board[0][column] === 0
+                        ? `Drop a disc in column ${column + 1}`
+                        : `Column ${column + 1} is full`
+                );
+
+                for (let row = 0; row < ROWS; row += 1) {
+                    const slot = document.createElement("span");
+                    slot.className = "slot";
+                    slot.setAttribute("aria-hidden", "true");
+                    if (board[row][column] !== 0) {
+                        const disc = document.createElement("span");
+                        disc.className = "disc";
+                        if (board[row][column] === HUMAN) disc.classList.add("human-disc");
+                        if (board[row][column] === COMPUTER) disc.classList.add("computer-disc");
+                        if (winningPositions.has(`${row}-${column}`)) disc.classList.add("winning-disc");
+                        if (lastMove?.row === row && lastMove?.column === column) {
+                            disc.classList.add("falling-disc");
+                            disc.style.setProperty("--fall-offset", `${-((row + 1) * 100 + row * 12)}%`);
+                        }
+                        slot.append(disc);
+                    }
+                    columnButton.append(slot);
+                }
+
+                boardElement.append(columnButton);
+            }
+        }
+
+        function finishGame(winner, winningCells, lastMove = null) {
+            gameOver = true;
+            if (winner === HUMAN) {
+                statusElement.textContent = "Winning line highlighted.";
+                resultTitle.textContent = "You win!";
+                resultMessage.textContent = "Great play — you connected four red discs.";
+            } else if (winner === COMPUTER) {
+                statusElement.textContent = "Winning line highlighted.";
+                resultTitle.textContent = "Computer wins";
+                resultMessage.textContent = "The computer connected four yellow discs.";
+            } else {
+                statusElement.textContent = "The board is full. It's a draw.";
+                resultTitle.textContent = "It's a draw";
+                resultMessage.textContent = "Neither of you connected four this time.";
+            }
+
+            renderBoard(winningCells, lastMove);
+            if (winner === HUMAN || winner === COMPUTER) {
+                resultTimer = window.setTimeout(showResultDialog, VICTORY_MESSAGE_DELAY);
+            } else {
+                showResultDialog();
+            }
+        }
+
+        function showResultDialog() {
+            if (!gameOver) return;
+            resultDialog.hidden = false;
+            playAgainButton.focus();
+        }
+
+        function checkEndOfTurn(player, lastMove) {
+            const winningCells = findWinningCells(board, player);
+            if (winningCells) {
+                finishGame(player, winningCells, lastMove);
+                return true;
+            }
+
+            if (board[0].every(cell => cell !== 0)) {
+                finishGame(0, [], lastMove);
+                return true;
+            }
+
+            return false;
+        }
+
+        function playHumanMove(column) {
+            if (gameOver || currentPlayer !== HUMAN) return;
+            const lastMove = dropDisc(board, column, HUMAN);
+            if (!lastMove) return;
+
+            if (checkEndOfTurn(HUMAN, lastMove)) return;
+            currentPlayer = COMPUTER;
+            statusElement.textContent = "Computer is thinking…";
+            renderBoard([], lastMove);
+            turnTimer = window.setTimeout(playComputerMove, 550);
+        }
+
+        function playComputerMove() {
+            if (gameOver || currentPlayer !== COMPUTER) return;
+
+            const lastMove = dropDisc(board, chooseComputerMove(), COMPUTER);
+            if (checkEndOfTurn(COMPUTER, lastMove)) return;
+            currentPlayer = HUMAN;
+            statusElement.textContent = "Your turn — choose a column.";
+            renderBoard([], lastMove);
+        }
+
+        function startGame() {
+            window.clearTimeout(turnTimer);
+            window.clearTimeout(resultTimer);
+            board = createBoard();
+            currentPlayer = HUMAN;
+            gameOver = false;
+            resultDialog.hidden = true;
+            statusElement.textContent = "Your turn — choose a column.";
+            renderBoard();
+            boardElement.querySelector("button")?.focus();
+        }
+
+        boardElement.addEventListener("click", event => {
+            const columnButton = event.target.closest("button[data-column]");
+            if (!columnButton || !boardElement.contains(columnButton)) return;
+            playHumanMove(Number(columnButton.dataset.column));
+        });
+
+        playAgainButton.addEventListener("click", startGame);
+        startGame();
+    </script>
+</body>
+</html>
